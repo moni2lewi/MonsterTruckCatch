@@ -42,7 +42,7 @@ window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', resize);
 
 /* =========================================================
-   SMALL HELPERS
+   HELPERS
    ========================================================= */
 const rand  = (a,b) => a + Math.random()*(b-a);
 const pick  = a => a[Math.floor(Math.random()*a.length)];
@@ -95,7 +95,7 @@ function shapePath(shape,cx,cy,r){
 }
 
 /* =========================================================
-   CONTENT POOLS
+   CONTENT
    ========================================================= */
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 const NUMBERS = ['1','2','3','4','5','6','7','8','9'];
@@ -109,24 +109,52 @@ const COLORS  = [
   {name:'ORANGE', hex:'#ff9b3d', dark:'#d9701f'}
 ];
 
+/* Truck upgrade palettes — one per level */
+const TRUCK_PALETTES = [
+  { name:'Red Rocket',    body:['#e8462f','#ff7a5c'], deck:'#c93a25', stripe:null,      spoiler:false, flames:false, glow:false },
+  { name:'Blue Bolt',     body:['#2f7be8','#5ca8ff'], deck:'#1f5fc9', stripe:'#ffffff', spoiler:false, flames:false, glow:false },
+  { name:'Green Machine', body:['#28a35a','#5cd97f'], deck:'#1f8a47', stripe:'#ffe066', spoiler:true,  flames:false, glow:false },
+  { name:'Purple Storm',  body:['#8b4dff','#b78cff'], deck:'#6f34d9', stripe:'#ffe066', spoiler:true,  flames:true,  glow:false },
+  { name:'Golden King',   body:['#e8a92f','#ffd05c'], deck:'#c98a1f', stripe:'#ffffff', spoiler:true,  flames:true,  glow:true  }
+];
+const MAX_LEVEL   = TRUCK_PALETTES.length;
+const LEVEL_WINS  = 3;              // wins needed to unlock each new level
+
+function truckPalette(level){
+  return TRUCK_PALETTES[clamp((level|0)-1, 0, MAX_LEVEL-1)];
+}
+function levelFromWins(w){
+  return clamp(1 + Math.floor(w / LEVEL_WINS), 1, MAX_LEVEL);
+}
+
 /* =========================================================
-   LAYOUT CONSTANTS
+   SAVED PROGRESS
    ========================================================= */
-const ROAD_L = 60, ROAD_R = 420, ROAD_W = 360;
-const LANE_W = ROAD_W / 3;
+function loadWins(){
+  try { return Math.max(0, parseInt(localStorage.getItem('mtc_wins') || '0', 10) || 0); }
+  catch(e){ return 0; }
+}
+function saveWins(){
+  try { localStorage.setItem('mtc_wins', String(G.totalWins)); } catch(e){}
+}
+
+/* =========================================================
+   LAYOUT — wider road & lanes so taps don't overlap
+   ========================================================= */
+const ROAD_L = 24, ROAD_R = 456, ROAD_W = 432;
+const LANE_W = ROAD_W / 3;              // 144px per lane
 const LANES  = [ROAD_L + LANE_W*0.5, ROAD_L + LANE_W*1.5, ROAD_L + LANE_W*2.5];
 
 const HUD_H    = 190;
-const ROAD_TOP = 190;
 const PLAYER_Y = 690;
 
-const GOAL        = 10;          // catches needed to win the race
-const ROUND_TIME  = 30;          // seconds per round
-const COMP_RATE   = GOAL / 28;   // computer progress per second
-const PLAYER_SPEED = 580;
+const GOAL         = 10;        // catches needed to win a race
+const ROUND_TIME   = 35;        // seconds per round (was 30)
+const COMP_RATE    = GOAL / 34; // computer progress per second (slower)
+const PLAYER_SPEED = 520;       // horizontal truck speed
 
 /* =========================================================
-   AUDIO (tiny WebAudio blips)
+   AUDIO
    ========================================================= */
 let actx = null;
 function initAudio(){
@@ -148,45 +176,50 @@ function tone(freq, dur, type, vol, delay){
   o.connect(g); g.connect(actx.destination);
   o.start(t0); o.stop(t0 + dur + 0.03);
 }
-const sfxCorrect = () => { tone(660,0.09,'sine',0.20,0); tone(990,0.13,'sine',0.16,0.07); };
-const sfxWrong   = () => { tone(180,0.18,'square',0.11,0); tone(120,0.22,'square',0.09,0.10); };
-const sfxWin     = () => { [523,659,784,1047].forEach((f,i)=>tone(f,0.20,'triangle',0.17,i*0.11)); };
-const sfxLose    = () => { [440,392,330].forEach((f,i)=>tone(f,0.22,'sine',0.13,i*0.13)); };
+const sfxCorrect  = () => { tone(660,0.09,'sine',0.20,0); tone(990,0.13,'sine',0.16,0.07); };
+const sfxWrong    = () => { tone(180,0.18,'square',0.11,0); tone(120,0.22,'square',0.09,0.10); };
+const sfxWin      = () => { [523,659,784,1047].forEach((f,i)=>tone(f,0.20,'triangle',0.17,i*0.11)); };
+const sfxLose     = () => { [440,392,330].forEach((f,i)=>tone(f,0.22,'sine',0.13,i*0.13)); };
+const sfxLevelUp  = () => { [523,659,784,1047,1319].forEach((f,i)=>tone(f,0.24,'triangle',0.18,i*0.10)); };
 
 /* =========================================================
-   GAME STATE
+   STATE
    ========================================================= */
 const G = {
-  mode: 'menu',            // menu | playing | roundover
+  mode: 'menu',
   round: null,
   items: [],
   particles: [],
   playerX: LANES[1],
   targetX: LANES[1],
   pointerMode: false,
+  hasDragged: false,
   tilt: 0,
   progress: 0,
   compProgress: 0,
   timeLeft: ROUND_TIME,
-  spawnTimer: 0,
+  spawnTimer: 0.7,
   scroll: 0,
   stun: 0,
   shake: 0,
   toast: null,
   wins: 0,
+  totalWins: loadWins(),
+  level: 1,
+  levelUp: false,
   roundNum: 0,
   lastWin: false,
   roundOverTimer: 0
 };
+G.level = levelFromWins(G.totalWins);
 
 let lastType = null;
 
 /* =========================================================
-   ROUND SETUP
+   ROUNDS
    ========================================================= */
 function makeRound(){
-  let type;
-  let guard = 0;
+  let type, guard = 0;
   do { type = pick(['letter','number','shape','color']); guard++; }
   while(type === lastType && guard < 10);
   lastType = type;
@@ -201,22 +234,23 @@ function makeRound(){
 }
 
 function startRound(){
-  G.round           = makeRound();
-  G.items           = [];
-  G.particles       = [];
-  G.progress        = 0;
-  G.compProgress    = 0;
-  G.timeLeft        = ROUND_TIME;
-  G.spawnTimer      = 0.45;
-  G.stun            = 0;
-  G.shake           = 0;
-  G.playerX         = LANES[1];
-  G.targetX         = LANES[1];
-  G.pointerMode     = false;
-  G.tilt            = 0;
-  G.toast           = null;
+  G.round        = makeRound();
+  G.items        = [];
+  G.particles    = [];
+  G.progress     = 0;
+  G.compProgress = 0;
+  G.timeLeft     = ROUND_TIME;
+  G.spawnTimer   = 0.7;
+  G.stun         = 0;
+  G.shake        = 0;
+  G.playerX      = LANES[1];
+  G.targetX      = LANES[1];
+  G.pointerMode  = false;
+  G.tilt         = 0;
+  G.toast        = null;
+  G.levelUp      = false;
   G.roundNum++;
-  G.mode            = 'playing';
+  G.mode         = 'playing';
 }
 
 function startGame(){
@@ -232,7 +266,7 @@ function startGame(){
 function spawnItem(){
   const R = G.round;
   const match = Math.random() < 0.48;
-  const it = { x: pick(LANES), y: 180, vy: rand(215, 265) };
+  const it = { x: pick(LANES), y: 180, vy: rand(135, 180) };   // slower fall
 
   if(R.type === 'letter'){
     it.kind  = 'letter';
@@ -300,40 +334,47 @@ function onWrong(it){
 function endRound(reason){
   if(G.mode !== 'playing') return;
   G.mode = 'roundover';
-  G.roundOverTimer = 2.7;
+  G.roundOverTimer = 3.0;
   G.stun = 0;
 
   let won;
-  if(reason === 'player')      won = true;
-  else if(reason === 'comp')   won = false;
-  else                         won = G.progress > G.compProgress;
+  if(reason === 'player')     won = true;
+  else if(reason === 'comp')  won = false;
+  else                        won = G.progress > G.compProgress;
 
   G.lastWin = won;
-  if(won){ G.wins++; sfxWin(); } else { sfxLose(); }
+  G.levelUp = false;
+
+  if(won){
+    G.wins++;
+    G.totalWins++;
+    const newLevel = levelFromWins(G.totalWins);
+    if(newLevel > G.level){ G.level = newLevel; G.levelUp = true; }
+    saveWins();
+    if(G.levelUp) sfxLevelUp(); else sfxWin();
+  } else {
+    sfxLose();
+  }
 }
 
 /* =========================================================
    UPDATE
    ========================================================= */
 function updatePlaying(dt){
-  /* --- timer --- */
   G.timeLeft -= dt;
   if(G.timeLeft <= 0){ G.timeLeft = 0; endRound('time'); return; }
 
-  /* --- computer truck --- */
   G.compProgress += COMP_RATE * dt * rand(0.8, 1.2);
   if(G.compProgress >= GOAL){ G.compProgress = GOAL; endRound('comp'); return; }
 
-  /* --- spawn --- */
   G.spawnTimer -= dt;
   if(G.spawnTimer <= 0){
-    G.spawnTimer = rand(0.60, 0.92);
+    G.spawnTimer = rand(0.85, 1.20);      // slower spawn rate
     spawnItem();
   }
 
   if(G.stun > 0) G.stun -= dt;
 
-  /* --- player movement --- */
   let moveDir = 0;
   if(keys.left)  moveDir -= 1;
   if(keys.right) moveDir += 1;
@@ -343,7 +384,7 @@ function updatePlaying(dt){
     G.playerX += moveDir * PLAYER_SPEED * dt;
   } else if(G.pointerMode){
     const d = G.targetX - G.playerX;
-    const step = 1100 * dt;
+    const step = 900 * dt;                // gentler drag follow
     if(Math.abs(d) > 2){
       G.playerX += clamp(d, -step, step);
       moveDir = Math.sign(d);
@@ -352,7 +393,6 @@ function updatePlaying(dt){
   G.playerX = clamp(G.playerX, ROAD_L + 40, ROAD_R - 40);
   G.tilt = lerp(G.tilt, moveDir * 0.13, Math.min(1, dt * 10));
 
-  /* --- items --- */
   for(let i = G.items.length - 1; i >= 0; i--){
     const it = G.items[i];
     it.y += it.vy * dt;
@@ -361,7 +401,7 @@ function updatePlaying(dt){
     if(G.stun <= 0){
       const dx = it.x - G.playerX;
       const dy = it.y - PLAYER_Y;
-      if(Math.abs(dx) < 42 && Math.abs(dy) < 56){
+      if(Math.abs(dx) < 44 && Math.abs(dy) < 58){
         G.items.splice(i,1);
         if(isMatch(it)) onCorrect(it); else onWrong(it);
         if(G.mode !== 'playing') return;
@@ -371,9 +411,8 @@ function updatePlaying(dt){
 }
 
 function update(dt){
-  G.scroll += (G.mode === 'playing' ? 320 : 130) * dt;
+  G.scroll += (G.mode === 'playing' ? 260 : 110) * dt;
 
-  /* particles */
   for(let i = G.particles.length - 1; i >= 0; i--){
     const p = G.particles[i];
     p.vy += 900 * dt;
@@ -383,7 +422,6 @@ function update(dt){
     if(p.life <= 0) G.particles.splice(i,1);
   }
 
-  /* floating toast */
   if(G.toast){
     G.toast.life -= dt * 1.3;
     G.toast.y    -= 50 * dt;
@@ -401,10 +439,9 @@ function update(dt){
 }
 
 /* =========================================================
-   DRAWING — WORLD
+   WORLD
    ========================================================= */
 function drawWorld(){
-  /* grass */
   ctx.fillStyle = '#2c8b3d';
   ctx.fillRect(0, HUD_H, W, H - HUD_H);
   ctx.fillStyle = '#35a04a';
@@ -413,16 +450,13 @@ function drawWorld(){
     ctx.fillRect(0, y, W, 45);
   }
 
-  /* road */
   ctx.fillStyle = '#4a4e5a';
   ctx.fillRect(ROAD_L, HUD_H, ROAD_W, H - HUD_H);
 
-  /* edges */
   ctx.fillStyle = '#f0f2f8';
   ctx.fillRect(ROAD_L, HUD_H, 6, H - HUD_H);
   ctx.fillRect(ROAD_R - 6, HUD_H, 6, H - HUD_H);
 
-  /* lane dashes */
   const dOff = G.scroll % 90;
   ctx.fillStyle = '#ffe066';
   for(let y = HUD_H - dOff; y < H; y += 90){
@@ -432,20 +466,18 @@ function drawWorld(){
 }
 
 /* =========================================================
-   DRAWING — ITEMS
+   ITEMS
    ========================================================= */
 function drawItem(it){
   ctx.save();
   ctx.translate(it.x, it.y);
 
-  /* shadow */
   ctx.fillStyle = 'rgba(0,0,0,0.22)';
   ctx.beginPath();
   ctx.ellipse(0, 28, 22, 7, 0, 0, Math.PI*2);
   ctx.fill();
 
   if(it.value !== undefined){
-    /* letter / number badge */
     ctx.fillStyle = it.color;
     if(it.kind === 'number'){
       rr(-26, -26, 52, 52, 15);
@@ -465,7 +497,6 @@ function drawItem(it){
     ctx.font = 'bold 30px system-ui, sans-serif';
     ctx.fillText(it.value, 0, 2);
   } else {
-    /* shape */
     shapePath(it.shape, 0, 0, 25);
     ctx.fillStyle = it.color;
     ctx.fill();
@@ -478,9 +509,11 @@ function drawItem(it){
 }
 
 /* =========================================================
-   DRAWING — TRUCKS
+   TRUCKS — level-aware
    ========================================================= */
-function drawTruckBody(tilt){
+function drawTruckBody(tilt, level){
+  const P = truckPalette(level);
+
   ctx.save();
   ctx.rotate(tilt);
 
@@ -491,7 +524,6 @@ function drawTruckBody(tilt){
   rr(-40,  12, 24, 36, 9); ctx.fill();
   rr( 16,  12, 24, 36, 9); ctx.fill();
 
-  /* wheel hubs */
   ctx.fillStyle = '#3a3f52';
   rr(-36, -42, 16, 24, 6); ctx.fill();
   rr( 20, -42, 16, 24, 6); ctx.fill();
@@ -499,19 +531,52 @@ function drawTruckBody(tilt){
   rr( 20,  18, 16, 24, 6); ctx.fill();
 
   /* body */
+  if(P.glow){
+    ctx.shadowColor = 'rgba(255,208,92,0.85)';
+    ctx.shadowBlur  = 18;
+  }
   const grd = ctx.createLinearGradient(-25, 0, 25, 0);
-  grd.addColorStop(0, '#e8462f');
-  grd.addColorStop(1, '#ff7a5c');
+  grd.addColorStop(0, P.body[0]);
+  grd.addColorStop(1, P.body[1]);
   ctx.fillStyle = grd;
   rr(-25, -46, 50, 92, 16); ctx.fill();
+  ctx.shadowBlur = 0;
+
+  /* racing stripe */
+  if(P.stripe){
+    ctx.fillStyle = P.stripe;
+    rr(-6, -40, 12, 80, 6); ctx.fill();
+  }
 
   /* windshield */
   ctx.fillStyle = '#bfe3ff';
   rr(-17, -28, 34, 24, 8); ctx.fill();
 
   /* rear deck */
-  ctx.fillStyle = '#c93a25';
+  ctx.fillStyle = P.deck;
   rr(-19, 6, 38, 26, 9); ctx.fill();
+
+  /* flames */
+  if(P.flames){
+    ctx.fillStyle = '#ffd93d';
+    for(const sx of [-1, 1]){
+      ctx.beginPath();
+      ctx.moveTo(sx*24, 22);
+      ctx.lineTo(sx*34, 31);
+      ctx.lineTo(sx*24, 40);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  /* spoiler */
+  if(P.spoiler){
+    ctx.fillStyle = '#2b3040';
+    rr(-26, 36, 52, 7, 3); ctx.fill();
+    ctx.fillStyle = P.deck;
+    rr(-20, 30, 6, 8, 2); ctx.fill();
+    rr( 14, 30, 6, 8, 2); ctx.fill();
+  }
 
   /* headlights */
   ctx.fillStyle = '#fff6b0';
@@ -525,7 +590,6 @@ function drawPlayer(){
   ctx.save();
   ctx.translate(G.playerX, PLAYER_Y);
 
-  /* shadow */
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.beginPath();
   ctx.ellipse(0, 12, 46, 52, 0, 0, Math.PI*2);
@@ -535,7 +599,7 @@ function drawPlayer(){
   if(G.stun > 0){
     tilt += Math.sin(performance.now() / 45) * 0.22 * (G.stun / 0.6);
   }
-  drawTruckBody(tilt);
+  drawTruckBody(tilt, G.level);
 
   ctx.restore();
 }
@@ -560,7 +624,59 @@ function drawMiniTruck(cx, cy, color){
 }
 
 /* =========================================================
-   DRAWING — PARTICLES / TOAST
+   CONTROL HINT — "press & hold the truck"
+   ========================================================= */
+function drawControlHint(){
+  if(G.mode !== 'playing' || G.hasDragged) return;
+
+  const t    = performance.now() / 1000;
+  const bob  = Math.sin(t * 3) * 5;
+  const pulse = 1 + Math.sin(t * 4) * 0.10;
+
+  /* pulsing dashed ring around the truck */
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([8, 8]);
+  ctx.beginPath();
+  ctx.ellipse(G.playerX, PLAYER_Y, 54 * pulse, 60 * pulse, 0, 0, Math.PI*2);
+  ctx.stroke();
+  ctx.restore();
+
+  /* label above the truck, clamped to screen */
+  const labelW = 272;
+  const lx = clamp(G.playerX, labelW/2 + 8, W - labelW/2 - 8);
+  const ly = PLAYER_Y - 118 + bob;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(20,26,46,0.9)';
+  rr(lx - labelW/2, ly - 46, labelW, 80, 20);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 19px system-ui, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('Press & hold the truck', lx, ly - 20);
+  ctx.fillStyle = '#ffe066';
+  ctx.fillText('and slide to move!', lx, ly + 10);
+  ctx.restore();
+
+  /* pointing finger */
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '40px system-ui, sans-serif';
+  ctx.globalAlpha = 0.9;
+  ctx.fillText('\u{1F446}', G.playerX, PLAYER_Y - 62 + bob * 0.5);
+  ctx.restore();
+}
+
+/* =========================================================
+   PARTICLES / TOAST
    ========================================================= */
 function drawParticles(){
   for(const p of G.particles){
@@ -590,7 +706,7 @@ function drawToast(){
 }
 
 /* =========================================================
-   DRAWING — HUD
+   HUD
    ========================================================= */
 function labelForRound(){
   const R = G.round;
@@ -654,29 +770,24 @@ function drawRaceBar(){
   const y1 = 147, y2 = 167;
   const X0 = 64, XW = 348;
 
-  /* tracks */
   ctx.fillStyle = '#2c3450';
   rr(X0, y1-4, XW, 8, 4); ctx.fill();
   rr(X0, y2-4, XW, 8, 4); ctx.fill();
 
-  /* progress fills */
-  ctx.fillStyle = '#e8462f';
+  ctx.fillStyle = truckPalette(G.level).body[0];
   rr(X0, y1-4, Math.max(8, XW*(G.progress/GOAL)), 8, 4); ctx.fill();
   ctx.fillStyle = '#8b6bff';
   rr(X0, y2-4, Math.max(8, XW*(G.compProgress/GOAL)), 8, 4); ctx.fill();
 
-  /* trucks */
-  drawMiniTruck(X0 + XW*(G.progress/GOAL),    y1, '#e8462f');
+  drawMiniTruck(X0 + XW*(G.progress/GOAL),    y1, truckPalette(G.level).body[0]);
   drawMiniTruck(X0 + XW*(G.compProgress/GOAL), y2, '#8b6bff');
 
-  /* labels */
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 11px system-ui, sans-serif';
   ctx.fillStyle = '#ff9b8a'; ctx.fillText('YOU', 26, y1);
   ctx.fillStyle = '#c3b0ff'; ctx.fillText('CPU', 26, y2);
 
-  /* finish flag */
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(415, 134, 3, 42);
   for(let r = 0; r < 4; r++){
@@ -690,15 +801,23 @@ function drawRaceBar(){
 function drawHUD(){
   if(!G.round) return;
 
-  /* top panel */
   ctx.fillStyle = '#141a2e';
   ctx.fillRect(0, 0, W, HUD_H);
 
-  /* ---- target card ---- */
+  /* target card */
   ctx.fillStyle = '#ffffff';
   rr(14, 10, 290, 108, 20); ctx.fill();
 
   drawTargetGlyph(70, 64, 36);
+
+  /* truck level chip (inside target card) */
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#eef1f8';
+  rr(232, 16, 62, 26, 13); ctx.fill();
+  ctx.fillStyle = truckPalette(G.level).body[0];
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.fillText('LV ' + G.level, 263, 30);
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -710,7 +829,7 @@ function drawHUD(){
   ctx.font = 'bold 25px system-ui, sans-serif';
   ctx.fillText(labelForRound(), 122, 84);
 
-  /* ---- timer card ---- */
+  /* timer card */
   ctx.fillStyle = '#ffffff';
   rr(312, 10, 154, 108, 20); ctx.fill();
 
@@ -725,57 +844,76 @@ function drawHUD(){
   ctx.font = 'bold 42px system-ui, sans-serif';
   ctx.fillText(String(secs), 389, 84);
 
-  /* time bar */
   const frac = clamp(G.timeLeft / ROUND_TIME, 0, 1);
   ctx.fillStyle = '#e6e9f2';
   rr(330, 94, 118, 9, 5); ctx.fill();
   ctx.fillStyle = low ? '#e8462f' : '#3fbf6b';
   rr(330, 94, Math.max(6, 118*frac), 9, 5); ctx.fill();
 
-  /* ---- race bar ---- */
   drawRaceBar();
 }
 
 /* =========================================================
-   DRAWING — OVERLAYS
+   OVERLAYS
    ========================================================= */
 function drawMenu(){
-  ctx.fillStyle = 'rgba(8,12,26,0.88)';
+  ctx.fillStyle = 'rgba(8,12,26,0.9)';
   ctx.fillRect(0, 0, W, H);
 
-  /* mascot truck */
+  const P = truckPalette(G.level);
+
+  /* mascot truck shows current level */
   ctx.save();
-  ctx.translate(W/2, 268);
-  ctx.scale(1.35, 1.35);
-  drawTruckBody(Math.sin(performance.now()/700) * 0.06);
+  ctx.translate(W/2, 250);
+  ctx.scale(1.3, 1.3);
+  drawTruckBody(Math.sin(performance.now()/700) * 0.06, G.level);
   ctx.restore();
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
+  ctx.fillStyle = P.body[1];
+  ctx.font = 'bold 18px system-ui, sans-serif';
+  ctx.fillText(P.name.toUpperCase() + '  ·  LV ' + G.level, W/2, 372);
+
   ctx.fillStyle = '#ffd93d';
   ctx.font = 'bold 40px system-ui, sans-serif';
-  ctx.fillText('MONSTER TRUCK', W/2, 420);
+  ctx.fillText('MONSTER TRUCK', W/2, 418);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 30px system-ui, sans-serif';
-  ctx.fillText('CATCH & RACE', W/2, 462);
+  ctx.fillText('CATCH & RACE', W/2, 460);
+
+  /* control instructions */
+  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  rr(58, 506, 364, 104, 20); ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 19px system-ui, sans-serif';
+  ctx.fillText('\u{1F446} Press & hold the truck', W/2, 538);
+  ctx.fillText('and slide to move it', W/2, 566);
 
   ctx.fillStyle = '#a9b3cc';
-  ctx.font = 'bold 19px system-ui, sans-serif';
-  ctx.fillText('Move left and right', W/2, 540);
-  ctx.fillText('Catch the right things!', W/2, 570);
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.fillText('(or use the ← → keys)', W/2, 594);
 
+  /* tap to start */
   const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 300);
   ctx.globalAlpha = pulse;
   ctx.fillStyle = '#4dd97a';
   ctx.font = 'bold 30px system-ui, sans-serif';
-  ctx.fillText('TAP TO START', W/2, 668);
+  ctx.fillText('TAP TO START', W/2, 664);
   ctx.globalAlpha = 1;
 
-  ctx.fillStyle = '#5b647f';
+  ctx.fillStyle = '#8b93ad';
   ctx.font = 'bold 15px system-ui, sans-serif';
-  ctx.fillText('← →  or  A / D  or  drag', W/2, 730);
+  ctx.fillText('Total wins: ' + G.totalWins + '   ·   Level ' + G.level + ' / ' + MAX_LEVEL, W/2, 710);
+
+  /* tiny reset (for parents) */
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(169,179,204,0.55)';
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  ctx.fillText('reset progress', 16, H - 20);
 }
 
 function drawRoundOver(){
@@ -783,32 +921,48 @@ function drawRoundOver(){
   ctx.fillRect(0, 0, W, H);
 
   ctx.fillStyle = '#ffffff';
-  rr(46, 296, 388, 208, 28); ctx.fill();
+  rr(46, 258, 388, 268, 28); ctx.fill();
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   if(G.lastWin){
     ctx.fillStyle = '#1f9d55';
-    ctx.font = 'bold 44px system-ui, sans-serif';
-    ctx.fillText('YOU WIN!', W/2, 358);
+    ctx.font = 'bold 40px system-ui, sans-serif';
+    ctx.fillText('YOU WIN!', W/2, 312);
 
-    ctx.fillStyle = '#20263c';
-    ctx.font = 'bold 21px system-ui, sans-serif';
-    ctx.fillText('🏆  Great driving!', W/2, 412);
+    if(G.levelUp){
+      ctx.fillStyle = '#c98a1f';
+      ctx.font = 'bold 24px system-ui, sans-serif';
+      ctx.fillText('LEVEL UP!', W/2, 358);
+      ctx.fillStyle = '#20263c';
+      ctx.font = 'bold 17px system-ui, sans-serif';
+      ctx.fillText('New truck: ' + truckPalette(G.level).name, W/2, 390);
+    } else {
+      ctx.fillStyle = '#20263c';
+      ctx.font = 'bold 20px system-ui, sans-serif';
+      ctx.fillText('\u{1F3C6}  Great driving!', W/2, 366);
+    }
   } else {
     ctx.fillStyle = '#d9701f';
-    ctx.font = 'bold 40px system-ui, sans-serif';
-    ctx.fillText('GOOD TRY!', W/2, 358);
-
+    ctx.font = 'bold 38px system-ui, sans-serif';
+    ctx.fillText('GOOD TRY!', W/2, 312);
     ctx.fillStyle = '#20263c';
-    ctx.font = 'bold 21px system-ui, sans-serif';
-    ctx.fillText('Keep practising!', W/2, 412);
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.fillText('Keep practising!', W/2, 366);
   }
 
+  /* truck preview */
+  const sc = G.lastWin ? 0.85 : 0.70;
+  ctx.save();
+  ctx.translate(W/2, 458);
+  ctx.scale(sc, sc);
+  drawTruckBody(0, G.level);
+  ctx.restore();
+
   ctx.fillStyle = '#8b93ad';
-  ctx.font = 'bold 18px system-ui, sans-serif';
-  ctx.fillText('Races won:  ' + G.wins, W/2, 464);
+  ctx.font = 'bold 16px system-ui, sans-serif';
+  ctx.fillText('Truck Level ' + G.level + '  \u00B7  Wins ' + G.wins, W/2, 508);
 }
 
 function drawOverlay(){
@@ -834,6 +988,7 @@ function render(){
     for(const it of G.items) drawItem(it);
     drawPlayer();
     drawParticles();
+    drawControlHint();
   }
 
   drawHUD();
@@ -851,8 +1006,8 @@ const keys = { left:false, right:false };
 
 window.addEventListener('keydown', e => {
   const k = e.key;
-  if(k === 'ArrowLeft'  || k === 'a' || k === 'A'){ keys.left  = true; e.preventDefault(); }
-  if(k === 'ArrowRight' || k === 'd' || k === 'D'){ keys.right = true; e.preventDefault(); }
+  if(k === 'ArrowLeft'  || k === 'a' || k === 'A'){ keys.left  = true; G.hasDragged = true; e.preventDefault(); }
+  if(k === 'ArrowRight' || k === 'd' || k === 'D'){ keys.right = true; G.hasDragged = true; e.preventDefault(); }
   if(k === ' ' || k === 'Enter'){
     initAudio();
     if(G.mode === 'menu') startGame();
@@ -879,15 +1034,27 @@ canvas.addEventListener('pointerdown', e => {
   e.preventDefault();
   initAudio();
 
-  if(G.mode === 'menu'){ startGame(); return; }
+  const p = logicalPos(e);
+
+  if(G.mode === 'menu'){
+    /* hidden reset area, bottom-left */
+    if(p.x > 10 && p.x < 150 && p.y > H - 44 && p.y < H - 6){
+      G.totalWins = 0;
+      G.level = 1;
+      saveWins();
+      return;
+    }
+    startGame();
+    return;
+  }
   if(G.mode !== 'playing') return;
 
   pointerDown = true;
   try { canvas.setPointerCapture(e.pointerId); } catch(err){}
 
-  const p = logicalPos(e);
   G.targetX = clamp(p.x, ROAD_L + 40, ROAD_R - 40);
   G.pointerMode = true;
+  G.hasDragged  = true;
 });
 
 canvas.addEventListener('pointermove', e => {
@@ -896,6 +1063,7 @@ canvas.addEventListener('pointermove', e => {
   const p = logicalPos(e);
   G.targetX = clamp(p.x, ROAD_L + 40, ROAD_R - 40);
   G.pointerMode = true;
+  G.hasDragged  = true;
 });
 
 function releasePointer(){ pointerDown = false; }
@@ -924,7 +1092,7 @@ function frame(t){
    BOOT
    ========================================================= */
 resize();
-G.round = makeRound();     // so the HUD has something to draw behind the menu
+G.round = makeRound();
 requestAnimationFrame(frame);
 
 })();
