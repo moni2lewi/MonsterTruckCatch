@@ -661,4 +661,273 @@ function drawRaceBar(){
 
   /* progress fills */
   ctx.fillStyle = '#e8462f';
-  rr(X0, y1-4, Math.max(8, XW*(G.progress/GOAL)), 8, 4); ctx.fill
+  rr(X0, y1-4, Math.max(8, XW*(G.progress/GOAL)), 8, 4); ctx.fill();
+  ctx.fillStyle = '#8b6bff';
+  rr(X0, y2-4, Math.max(8, XW*(G.compProgress/GOAL)), 8, 4); ctx.fill();
+
+  /* trucks */
+  drawMiniTruck(X0 + XW*(G.progress/GOAL),    y1, '#e8462f');
+  drawMiniTruck(X0 + XW*(G.compProgress/GOAL), y2, '#8b6bff');
+
+  /* labels */
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  ctx.fillStyle = '#ff9b8a'; ctx.fillText('YOU', 26, y1);
+  ctx.fillStyle = '#c3b0ff'; ctx.fillText('CPU', 26, y2);
+
+  /* finish flag */
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(415, 134, 3, 42);
+  for(let r = 0; r < 4; r++){
+    for(let c = 0; c < 2; c++){
+      ctx.fillStyle = ((r + c) % 2 === 0) ? '#ffffff' : '#111318';
+      ctx.fillRect(418 + c*7, 134 + r*7, 7, 7);
+    }
+  }
+}
+
+function drawHUD(){
+  if(!G.round) return;
+
+  /* top panel */
+  ctx.fillStyle = '#141a2e';
+  ctx.fillRect(0, 0, W, HUD_H);
+
+  /* ---- target card ---- */
+  ctx.fillStyle = '#ffffff';
+  rr(14, 10, 290, 108, 20); ctx.fill();
+
+  drawTargetGlyph(70, 64, 36);
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#8b93ad';
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.fillText('CATCH THE', 122, 46);
+
+  ctx.fillStyle = accentForRound();
+  ctx.font = 'bold 25px system-ui, sans-serif';
+  ctx.fillText(labelForRound(), 122, 84);
+
+  /* ---- timer card ---- */
+  ctx.fillStyle = '#ffffff';
+  rr(312, 10, 154, 108, 20); ctx.fill();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#8b93ad';
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.fillText('TIME', 389, 36);
+
+  const secs = Math.ceil(G.timeLeft);
+  const low  = G.timeLeft < 8;
+  ctx.fillStyle = low ? '#e8462f' : '#20263c';
+  ctx.font = 'bold 42px system-ui, sans-serif';
+  ctx.fillText(String(secs), 389, 84);
+
+  /* time bar */
+  const frac = clamp(G.timeLeft / ROUND_TIME, 0, 1);
+  ctx.fillStyle = '#e6e9f2';
+  rr(330, 94, 118, 9, 5); ctx.fill();
+  ctx.fillStyle = low ? '#e8462f' : '#3fbf6b';
+  rr(330, 94, Math.max(6, 118*frac), 9, 5); ctx.fill();
+
+  /* ---- race bar ---- */
+  drawRaceBar();
+}
+
+/* =========================================================
+   DRAWING — OVERLAYS
+   ========================================================= */
+function drawMenu(){
+  ctx.fillStyle = 'rgba(8,12,26,0.88)';
+  ctx.fillRect(0, 0, W, H);
+
+  /* mascot truck */
+  ctx.save();
+  ctx.translate(W/2, 268);
+  ctx.scale(1.35, 1.35);
+  drawTruckBody(Math.sin(performance.now()/700) * 0.06);
+  ctx.restore();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.fillStyle = '#ffd93d';
+  ctx.font = 'bold 40px system-ui, sans-serif';
+  ctx.fillText('MONSTER TRUCK', W/2, 420);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.fillText('CATCH & RACE', W/2, 462);
+
+  ctx.fillStyle = '#a9b3cc';
+  ctx.font = 'bold 19px system-ui, sans-serif';
+  ctx.fillText('Move left and right', W/2, 540);
+  ctx.fillText('Catch the right things!', W/2, 570);
+
+  const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 300);
+  ctx.globalAlpha = pulse;
+  ctx.fillStyle = '#4dd97a';
+  ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.fillText('TAP TO START', W/2, 668);
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = '#5b647f';
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.fillText('← →  or  A / D  or  drag', W/2, 730);
+}
+
+function drawRoundOver(){
+  ctx.fillStyle = 'rgba(8,12,26,0.72)';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = '#ffffff';
+  rr(46, 296, 388, 208, 28); ctx.fill();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if(G.lastWin){
+    ctx.fillStyle = '#1f9d55';
+    ctx.font = 'bold 44px system-ui, sans-serif';
+    ctx.fillText('YOU WIN!', W/2, 358);
+
+    ctx.fillStyle = '#20263c';
+    ctx.font = 'bold 21px system-ui, sans-serif';
+    ctx.fillText('🏆  Great driving!', W/2, 412);
+  } else {
+    ctx.fillStyle = '#d9701f';
+    ctx.font = 'bold 40px system-ui, sans-serif';
+    ctx.fillText('GOOD TRY!', W/2, 358);
+
+    ctx.fillStyle = '#20263c';
+    ctx.font = 'bold 21px system-ui, sans-serif';
+    ctx.fillText('Keep practising!', W/2, 412);
+  }
+
+  ctx.fillStyle = '#8b93ad';
+  ctx.font = 'bold 18px system-ui, sans-serif';
+  ctx.fillText('Races won:  ' + G.wins, W/2, 464);
+}
+
+function drawOverlay(){
+  if(G.mode === 'menu')          drawMenu();
+  else if(G.mode === 'roundover') drawRoundOver();
+}
+
+/* =========================================================
+   RENDER
+   ========================================================= */
+function render(){
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  ctx.save();
+  if(G.shake > 0){
+    ctx.translate(rand(-1,1) * G.shake * 0.5, rand(-1,1) * G.shake * 0.5);
+  }
+
+  drawWorld();
+
+  if(G.mode !== 'menu'){
+    for(const it of G.items) drawItem(it);
+    drawPlayer();
+    drawParticles();
+  }
+
+  drawHUD();
+  drawToast();
+
+  ctx.restore();
+
+  drawOverlay();
+}
+
+/* =========================================================
+   INPUT
+   ========================================================= */
+const keys = { left:false, right:false };
+
+window.addEventListener('keydown', e => {
+  const k = e.key;
+  if(k === 'ArrowLeft'  || k === 'a' || k === 'A'){ keys.left  = true; e.preventDefault(); }
+  if(k === 'ArrowRight' || k === 'd' || k === 'D'){ keys.right = true; e.preventDefault(); }
+  if(k === ' ' || k === 'Enter'){
+    initAudio();
+    if(G.mode === 'menu') startGame();
+    e.preventDefault();
+  }
+});
+window.addEventListener('keyup', e => {
+  const k = e.key;
+  if(k === 'ArrowLeft'  || k === 'a' || k === 'A') keys.left  = false;
+  if(k === 'ArrowRight' || k === 'd' || k === 'D') keys.right = false;
+});
+
+let pointerDown = false;
+
+function logicalPos(e){
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) / r.width  * W,
+    y: (e.clientY - r.top ) / r.height * H
+  };
+}
+
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  initAudio();
+
+  if(G.mode === 'menu'){ startGame(); return; }
+  if(G.mode !== 'playing') return;
+
+  pointerDown = true;
+  try { canvas.setPointerCapture(e.pointerId); } catch(err){}
+
+  const p = logicalPos(e);
+  G.targetX = clamp(p.x, ROAD_L + 40, ROAD_R - 40);
+  G.pointerMode = true;
+});
+
+canvas.addEventListener('pointermove', e => {
+  if(!pointerDown || G.mode !== 'playing') return;
+  e.preventDefault();
+  const p = logicalPos(e);
+  G.targetX = clamp(p.x, ROAD_L + 40, ROAD_R - 40);
+  G.pointerMode = true;
+});
+
+function releasePointer(){ pointerDown = false; }
+canvas.addEventListener('pointerup',     releasePointer);
+canvas.addEventListener('pointercancel', releasePointer);
+canvas.addEventListener('pointerleave',  releasePointer);
+
+/* =========================================================
+   MAIN LOOP
+   ========================================================= */
+let lastT = 0;
+
+function frame(t){
+  if(!lastT) lastT = t;
+  let dt = (t - lastT) / 1000;
+  lastT = t;
+  dt = Math.min(dt, 0.05);
+
+  update(dt);
+  render();
+
+  requestAnimationFrame(frame);
+}
+
+/* =========================================================
+   BOOT
+   ========================================================= */
+resize();
+G.round = makeRound();     // so the HUD has something to draw behind the menu
+requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
